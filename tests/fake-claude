@@ -5,7 +5,9 @@
 #   FAKE_DIR     scaffold mode: create this application folder and print its path
 #   FAKE_FIT     fit_score written to notes.md in scaffold mode (default 8)
 #   FAKE_OUTPUT  tailor mode: write a minimal .tex file to this path
-#                (when unset, the path after "to:" in a tailoring prompt is used)
+#                (when unset, the path after "to:" in a tailoring prompt is used).
+#                A resume is written as JSON: when the prompt asks for a .json
+#                payload, a minimal one goes to that path, whatever FAKE_OUTPUT says
 #   FAKE_CHATTER tailor mode: text to print on stdout, like the real CLI's final message
 #   FAKE_FAIL    exit with this code after recording the call
 #   FAKE_REPLY   re-check mode: print this instead of a well-formed fit result
@@ -57,6 +59,7 @@ company: "Fake Co"
 role: "Fake Role"
 url: ""
 contacts: []
+career_ops_score: $(awk -v f="${FAKE_FIT:-8}" 'BEGIN { printf "%.1f", f / 2 }')
 fit_score: ${FAKE_FIT:-8}
 fit_gaps: [Fake gap]
 fit_minor_gaps: []
@@ -69,14 +72,21 @@ NOTES
 fi
 
 if [ "$mode" = tailor ]; then
-  output="${FAKE_OUTPUT:-$(printf '%s\n' "$prompt" | sed -n '/^Write a tailored/{n;s/^ *//;p;}')}"
-  printf '%s\n' '\documentclass{article}\begin{document}x\end{document}' > "$output"
+  asked="$(printf '%s\n' "$prompt" | sed -n '/^Write a tailored/{n;s/^ *//;p;}')"
+  case "$asked" in
+    *.json)
+      printf '%s\n' '{"name":"Fake Name","education":[{"institution":"Fake U","degree":"BSc"}],"experience":[{"company":"Fake Co","role":"Fake Role","bullets":["Did a fake thing"]}],"skills":[{"category":"Fake","items":"x"}]}' > "$asked" ;;
+    *)
+      output="${FAKE_OUTPUT:-$asked}"
+      printf '%s\n' '\documentclass{article}\begin{document}x\end{document}' > "$output" ;;
+  esac
 fi
 if [ "$mode" = recheck ]; then
   if [ -n "${FAKE_REPLY:-}" ]; then
     printf '%s\n' "$FAKE_REPLY"
   else
-    printf 'fit_score: %s\nfit_gaps: ["Fake gap"]\nfit_minor_gaps: []\nfit_confidence: high\n' "${FAKE_FIT:-8}"
+    printf 'career_ops_score: %s\nfit_score: %s\nfit_gaps: ["Fake gap"]\nfit_minor_gaps: []\nfit_confidence: high\n' \
+      "${FAKE_CAREER_OPS_SCORE:-$(awk -v f="${FAKE_FIT:-8}" 'BEGIN { printf "%.1f", f / 2 }')}" "${FAKE_FIT:-8}"
   fi
 fi
 

@@ -190,10 +190,11 @@ you worked it out from your own facts.
 The instructions Claude follows are plain text in `scripts/prompts/`:
 `tailor.md` writes the resume and cover letter (with `rules-resume.md` and
 `rules-cover-letter.md` for rules that apply to only one of them),
-`scaffold.md` creates the application folder, and `fit-rules.md` holds the
-fit-scoring rules. The layout and styling come from
-`templates/resume.tex` and `templates/cover-letter.tex`. Edit any of them in
-your own fork to change tone, length, emphasis or design.
+`scaffold.md` creates the application folder, and `evaluate.md` tells Claude how
+to run career-ops's evaluation for the fit score. The cover letter's layout comes from
+`templates/cover-letter.tex`; the resume's comes from career-ops's template in
+`vendor/career-ops/`. Edit the prompts or the cover letter template in your own
+fork to change tone, length, emphasis or design.
 
 ## Safety
 

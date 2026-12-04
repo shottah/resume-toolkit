@@ -16,6 +16,7 @@ resume: check-deps
 	@./scripts/tailor.sh resume "$(DIR)" "$(JD)"
 	@./scripts/fit-length.sh "$(DIR)/resume.tex"
 	@./scripts/check.sh "$(DIR)/resume.tex"
+	@./scripts/facts.sh "$(DIR)/resume.tex"
 
 # Generate a tailored cover-letter.tex via Claude, compile it, fit it to one
 # page, then run the checks.
@@ -25,6 +26,7 @@ cover-letter: check-deps
 	@./scripts/tailor.sh cover-letter "$(DIR)" "$(JD)"
 	@./scripts/fit-length.sh "$(DIR)/cover-letter.tex"
 	@./scripts/check.sh "$(DIR)/cover-letter.tex"
+	@./scripts/facts.sh "$(DIR)/cover-letter.tex"
 
 # Full application: scaffold a DIR from a JD, then tailor + compile both.
 #   make application JD=<path-or-url>
@@ -51,7 +53,7 @@ pdf: check-deps
 	@test -f "$(TEX)" || { echo "error: $(TEX) not found"; exit 1; }
 	@out_dir="$$(dirname "$(TEX)")/out"; \
 	 mkdir -p "$$out_dir"; \
-	 $(TECTONIC) --keep-logs -o "$$out_dir" "$(TEX)" && ./scripts/check.sh "$(TEX)"
+	 $(TECTONIC) --keep-logs -o "$$out_dir" "$(TEX)" && ./scripts/check.sh "$(TEX)" && ./scripts/facts.sh "$(TEX)"
 
 # Run the script tests (no claude or tectonic needed).
 #   make test

@@ -23,24 +23,37 @@ of truth, then compiles it to PDF with tectonic.
   generated `.tex` files themselves.
 - `example/` — a made-up example person (`example/source/`) and a sample job
   description, so the tool works on a fresh clone.
-- `templates/` — structural LaTeX templates (preamble and layout). Claude reads
-  them to mirror the styling; they are never modified when tailoring.
-  - `resume.tex`
+- `templates/` — the cover letter's LaTeX template (preamble and layout). Claude
+  reads it to mirror the styling; it is never modified when tailoring.
   - `cover-letter.tex`
+  The resume's layout is career-ops's own template, inside `vendor/career-ops/`.
 - `applications/YYYY-MM-company-role/` — one folder per application.
   Git-ignored.
   - `job-description.md` — the job description (written by `scripts/scaffold.sh` or by hand)
   - `notes.md`           — YAML frontmatter and free-form notes
-  - `resume.tex`         — written by Claude, tailored to this job
+  - `resume.json`        — the resume's content, written by Claude, tailored to this job
+  - `resume.tex`         — built from `resume.json` with career-ops's template
   - `cover-letter.tex`   — written by Claude, tailored to this job
   - `out/`               — compiled PDFs
 - `scripts/` — the workflow scripts.
   - `scaffold.sh`  — creates the application folder from a job description and scores the fit
-  - `tailor.sh`    — runs `claude -p` to write a tailored resume or cover letter
-  - `recheck.sh`   — re-scores an existing application; updates only the four `fit_*` lines
+  - `tailor.sh`    — runs `claude -p` to write a tailored resume or cover letter.
+    The cover letter is written as LaTeX. The resume is written as JSON, following
+    `vendor/career-ops/modes/latex.md`, then built into `resume.tex` by
+    career-ops's `build-cv-latex.mjs` (needs node, and
+    `npm install --omit=dev --ignore-scripts --prefix vendor/career-ops` once)
+  - `recheck.sh`   — re-evaluates an existing application; rewrites `evaluation.md` and updates only the score and `fit_*` lines in `notes.md`
   - `fit-length.sh` — compiles a tailored `.tex` and, if it runs over its page limit
     (or a two-page resume's second page is mostly empty), has Claude adjust the
     length and recompiles, at most twice; Claude gets only Read, Edit, Glob, Grep
+  - `facts.sh`     — after each PDF build, checks the document's claims against
+    `source/` with career-ops's fact checker: numbers not in `source/`, bullets
+    that open with a stronger verb than their source bullet, and phrases listed
+    under `career_ops: forbidden_phrases` in `source/preferences.yaml`. Warnings
+    only. Skips with one line when node, PyYAML or the submodule is missing
+  - `career-ops-data.py` — builds the files career-ops reads (`cv.md`,
+    `config/cv-facts.json`) from `source/` into a temp folder on every run;
+    `source/` stays the only place facts are edited. YAML comments are left out
   - `check.sh`     — after each PDF build, warns about extra pages (or a nearly
     empty second page, when `pdftotext` is installed), stock phrases
     (`stock-phrases.txt`) and numbers not found in `source/`; never fails the build
@@ -48,8 +61,12 @@ of truth, then compiles it to PDF with tectonic.
   - `lib.sh`       — shared helpers (prompt rendering, first-run setup)
   - `prompts/`     — the instructions sent to Claude; edit these to change its behavior
     (`rules-resume.md` and `rules-cover-letter.md` hold the rules for one document only)
-    (`fit-rules.md` holds the scoring rules shared by the first check and re-checks)
+    (`evaluate.md` tells Claude how to run career-ops's evaluation; the first check and re-checks share it)
 - `docs/images/` — README images, made from a real run on the example profile.
+- `vendor/career-ops/` — [career-ops](https://github.com/career-ops-hq/career-ops)
+  as a git submodule pinned to a release tag (`git submodule update --init`).
+  Never edited here; move the pin to take a newer release. Its scripts are run
+  by `scripts/`, never by Claude, which still has no shell.
 - `tests/` — script tests (`make test`); they use a fake `claude`, so they
   need neither Claude nor tectonic.
 
@@ -136,8 +153,14 @@ Free-form notes go below the frontmatter.
 
 ## Fit gate
 
-`scaffold.sh` scores each job description against `source/` and warns when
-`fit_score` is below 7. `make fit DIR=<app-dir>` (or `/fit <app-dir>`) re-scores
+`scaffold.sh` evaluates each job description against `source/` with career-ops's
+evaluation (`vendor/career-ops/modes/oferta.md`), writes the report to
+`<app-dir>/evaluation.md`, and records two scores in `notes.md`:
+`career_ops_score` (career-ops's own 1.0–5.0) and `fit_score` (that score doubled
+and rounded, 1–10; the scripts work it out, not Claude). It warns when
+`fit_score` is below 7, which is 3.5 on career-ops's scale. Claude has no shell
+or search tool, so the steps that need them are skipped: no liveness check, and
+no salary or company research. `make fit DIR=<app-dir>` (or `/fit <app-dir>`) re-evaluates
 an existing application with the same rules after `source/` changes. Only go ahead with a low-fit application when you can
 name what bridges the gap (a related domain, a referral, a transferable
 project) and say so in the cover letter. Otherwise, strengthen `source/` with

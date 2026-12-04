@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Stand-in for career-ops's build-cv-latex.mjs, used by tests/run.sh.
+#   fake-build-cv <payload.json> <output.tex>
+# Writes a minimal .tex file. With FAKE_LOG set, records its arguments in
+# FAKE_LOG/build. FAKE_BUILD_FAIL makes it exit with that code instead.
+set -euo pipefail
+[ -f "$1" ] || { echo "fake-build-cv: no payload at $1" >&2; exit 1; }
+[ -n "${FAKE_LOG:-}" ] && { mkdir -p "$FAKE_LOG"; printf '%s\n' "$1" "$2" > "$FAKE_LOG/build"; }
+[ -n "${FAKE_BUILD_FAIL:-}" ] && exit "$FAKE_BUILD_FAIL"
+printf '%s\n' '\documentclass{article}\begin{document}x\end{document}' > "$2"

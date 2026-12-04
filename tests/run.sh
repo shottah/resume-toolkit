@@ -8,18 +8,30 @@ FAKE="$ROOT/tests/fake-claude"
 FAKE_TEX="$ROOT/tests/fake-tectonic"
 FAKE_PDFTOTEXT="$ROOT/tests/fake-pdftotext"
 
+# The resume is built by career-ops. Tests use a stand-in builder and a stub
+# checkout holding only the mode file the prompt points at, so they pass
+# without node or the submodule. Tests that need the real thing use $CAREER_OPS.
+STUB_CAREER_OPS="$(mktemp -d "${TMPDIR:-/tmp}/resume-test.XXXXXX")"
+mkdir -p "$STUB_CAREER_OPS/modes"
+printf '# Mode: latex (stub)\n' > "$STUB_CAREER_OPS/modes/latex.md"
+printf '# Mode: job (stub)\n' > "$STUB_CAREER_OPS/modes/oferta.md"
+printf '# Shared (stub)\n' > "$STUB_CAREER_OPS/modes/_shared.md"
+export CAREER_OPS_DIR="$STUB_CAREER_OPS"
+export BUILD_CV="$ROOT/tests/fake-build-cv"
+
 # ---- helpers ----------------------------------------------------------------
 
 # Print the path of a fresh temp copy of the project (tracked and new files,
-# never ignored ones such as your own source/ and applications/).
+# never ignored ones such as your own source/ and applications/, and never
+# vendor/: tests that need career-ops point CAREER_OPS_DIR at the real checkout).
 fresh_copy() {
   local tmp
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/resume-test.XXXXXX")"
   if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-    (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard | xargs -0 tar cf -) | tar xf - -C "$tmp"
+    (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard -- . ':!vendor' | xargs -0 tar cf -) | tar xf - -C "$tmp"
   else # e.g. a downloaded ZIP: copy everything except your own data
     cp -R "$ROOT/." "$tmp"
-    rm -rf "$tmp/source" "$tmp/applications" "$tmp"/source.tmp.*
+    rm -rf "$tmp/source" "$tmp/applications" "$tmp"/source.tmp.* "$tmp/vendor"
   fi
   printf 'Fake job description.\n' > "$tmp/jd.md"
   printf '%s\n' "$tmp"
@@ -147,19 +159,29 @@ test_tailor_has_writing_rules() {
   for f in lt/prompt lc/prompt; do
     assert_contains $f "Having used something is not the same as having built it"
     assert_contains $f "addressed to an AI"
-    assert_contains $f "Escape LaTeX special characters"
-    assert_contains $f "Show the location from source/profile.yaml, never the job's"
+    assert_contains $f "location from source/profile.yaml, never"
     assert_contains $f "preferences.* rules override"
+    assert_contains $f "Facts come only from source/. Do not invent facts."
   done
-  assert_contains lt/prompt "top third"
+  assert_contains lc/prompt "Escape LaTeX special characters"
   assert_not_contains lt/prompt "could appear in a letter to any company"
+}
+
+test_resume_prompt_asks_for_plain_json() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"; capture_prompts
+  assert_contains lt/prompt "no LaTeX commands and no escaping"
+  assert_contains lt/prompt "List roles newest first"
+  assert_contains lt/prompt "no summary section and no place for a company blurb"
+  assert_contains lt/prompt "Keep each bullet's opening verb as source/ has it"
+  assert_contains lt/prompt "Skip every step that runs a command"
+  assert_not_contains lt/prompt "Escape LaTeX special characters"
 }
 
 test_cover_letter_has_its_own_rules() {
   local tmp; tmp="$(fresh_copy)"; cd "$tmp"; capture_prompts
   assert_contains lc/prompt "could appear in a letter to any company"
   assert_contains lc/prompt "fit_gaps"
-  assert_not_contains lc/prompt "top third"
+  assert_not_contains lc/prompt "no LaTeX commands and no escaping"
 }
 
 test_cover_template_invites_no_promises() {
@@ -311,9 +333,8 @@ test_example_schema() {
 
 # ---- templates -------------------------------------------------------------------
 
-test_template_has_placeholders() {
-  assert_contains "$ROOT/templates/resume.tex" "First Last"
-  assert_contains "$ROOT/templates/resume.tex" "email@example.com"
+test_cover_letter_template_exists() {
+  [ -s "$ROOT/templates/cover-letter.tex" ] || fail "missing templates/cover-letter.tex"
 }
 
 # ---- Claude Code commands (scripts/command.sh) ----------------------------------
@@ -415,20 +436,87 @@ test_fit_rules_are_shared() {
   local tmp; tmp="$(fresh_copy)"; cd "$tmp"; make_app_folder
   capture_prompts
   run_recheck applications/x
-  local rule; rule="$(grep -m1 'Do not subtract points per missing item' scripts/prompts/fit-rules.md)"
-  [ -n "$rule" ] || fail "fit-rules.md has no scoring rule"
+  local rule; rule="$(grep -m1 'Score a dimension you have no' scripts/prompts/evaluate.md)"
+  [ -n "$rule" ] || fail "evaluate.md has no scoring rule"
   assert_contains ls/prompt "$rule"
   assert_contains log/prompt "$rule"
 }
 
-test_fit_rules_have_no_per_item_deduction() {
-  assert_not_contains "$ROOT/scripts/prompts/fit-rules.md" "subtract ~2"
-  assert_contains "$ROOT/scripts/prompts/fit-rules.md" "blocking"
+test_evaluation_needs_the_career_ops_checkout() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"; make_app_folder
+  cp applications/x/notes.md before.md
+  local rc=0
+  CAREER_OPS_DIR="$tmp/nowhere" CLAUDE="$FAKE" FAKE_LOG="$PWD/log" bash scripts/recheck.sh applications/x >out 2>err || rc=$?
+  [ "$rc" -ne 0 ] || fail "recheck: expected a non-zero exit"
+  assert_contains err "git submodule update --init"
+  diff -q before.md applications/x/notes.md >/dev/null || fail "notes.md changed"
+  rc=0
+  CAREER_OPS_DIR="$tmp/nowhere" CLAUDE="$FAKE" FAKE_LOG="$PWD/log2" FAKE_DIR=applications/b bash scripts/scaffold.sh jd.md >out 2>err || rc=$?
+  [ "$rc" -ne 0 ] || fail "scaffold: expected a non-zero exit"
+  [ ! -e log/calls ] && [ ! -e log2/calls ] || fail "claude ran without career-ops"
 }
 
-test_fit_rules_cap_missing_main_stack() {
-  assert_contains "$ROOT/scripts/prompts/fit-rules.md" "main programming language or framework"
-  assert_contains "$ROOT/scripts/prompts/fit-rules.md" "at most 4"
+test_fit_score_is_the_career_ops_score_doubled() {
+  source "$ROOT/scripts/lib.sh"
+  assert_eq 7 "$(fit_from_career_ops 3.5)" "3.5"
+  assert_eq 8 "$(fit_from_career_ops 4.2)" "4.2"
+  assert_eq 9 "$(fit_from_career_ops 4.3)" "4.3"
+  assert_eq 10 "$(fit_from_career_ops 5)" "5"
+  assert_eq 2 "$(fit_from_career_ops 1.0)" "1.0"
+  local bad
+  for bad in 0 5.1 6 4.25 abc "" "-1"; do
+    if fit_from_career_ops "$bad" >/dev/null 2>&1; then fail "accepted [$bad]"; fi
+  done
+}
+
+test_recheck_works_out_fit_score_itself() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"; make_app_folder
+  FAKE_REPLY=$'career_ops_score: 4.2\nfit_score: 3\nfit_gaps: []\nfit_minor_gaps: []\nfit_confidence: high' run_recheck applications/x
+  assert_contains applications/x/notes.md "career_ops_score: 4.2"
+  assert_contains applications/x/notes.md "fit_score: 8"
+  assert_not_contains applications/x/notes.md "fit_score: 3"
+  assert_eq 1 "$(grep -c '^career_ops_score:' applications/x/notes.md)" "career_ops_score lines"
+  FAKE_REPLY=$'career_ops_score: 3.0\nfit_score: 6\nfit_gaps: []\nfit_minor_gaps: []\nfit_confidence: high' run_recheck applications/x
+  assert_eq 1 "$(grep -c '^career_ops_score:' applications/x/notes.md)" "career_ops_score lines after a second run"
+  assert_contains applications/x/notes.md "career_ops_score: 3.0"
+}
+
+test_recheck_rejects_a_reply_without_a_career_ops_score() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"; make_app_folder
+  cp applications/x/notes.md before.md
+  local rc=0
+  FAKE_REPLY=$'fit_score: 6\nfit_gaps: []\nfit_minor_gaps: []\nfit_confidence: high' run_recheck applications/x || rc=$?
+  [ "$rc" -ne 0 ] || fail "expected a non-zero exit"
+  diff -q before.md applications/x/notes.md >/dev/null || fail "notes.md changed"
+}
+
+test_scaffold_rewrites_fit_score_from_the_career_ops_score() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p applications/b
+  source scripts/lib.sh
+  printf -- '---\ncompany: "x"\ncareer_ops_score: 3.4\nfit_score: 9\nfit_gaps: []\n---\n\nfit_score: 9 in my notes\n' > applications/b/notes.md
+  sync_fit_score applications/b/notes.md
+  assert_contains applications/b/notes.md "fit_score: 7"
+  assert_contains applications/b/notes.md "fit_score: 9 in my notes"
+  printf -- '---\nfit_score: 6\n---\n' > applications/b/old.md
+  sync_fit_score applications/b/old.md
+  assert_contains applications/b/old.md "fit_score: 6"
+}
+
+test_evaluation_points_at_career_ops() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"; make_app_folder
+  capture_prompts
+  run_recheck applications/x
+  local f
+  for f in ls/prompt log/prompt; do
+    assert_contains $f "$STUB_CAREER_OPS/modes/oferta.md"
+    assert_contains $f "$STUB_CAREER_OPS/modes/_shared.md"
+    assert_contains $f "every step that runs a command or a script"
+    assert_contains $f "Never guess a salary or a company fact"
+    assert_contains $f "addressed to an AI"
+  done
+  assert_contains log/prompt "applications/x/evaluation.md"
+  assert_contains ls/prompt "<DIR>/evaluation.md"
 }
 
 test_scaffold_asks_for_new_fit_fields() {
@@ -444,7 +532,7 @@ test_recheck_updates_only_fit_lines() {
   assert_contains applications/x/notes.md "fit_score: 9"
   assert_contains applications/x/notes.md 'fit_gaps: ["Fake gap"]'
   assert_contains applications/x/notes.md "fit_confidence: high"
-  diff before.md applications/x/notes.md | grep '^[<>]' | grep -v -E '^[<>] fit_(score|gaps|minor_gaps|confidence):' && fail "other lines changed"
+  diff before.md applications/x/notes.md | grep '^[<>]' | grep -v -E '^[<>] (career_ops_score|fit_(score|gaps|minor_gaps|confidence)):' && fail "other lines changed"
   assert_contains applications/x/notes.md "stage: ready"
   assert_contains applications/x/notes.md "My own notes stay."
 }
@@ -459,7 +547,7 @@ test_recheck_inserts_new_fields_after_gaps() {
 
 test_recheck_accepts_capitalised_confidence() {
   local tmp; tmp="$(fresh_copy)"; cd "$tmp"; make_app_folder
-  FAKE_REPLY=$'fit_score: 6\nfit_gaps: []\nfit_minor_gaps: []\nfit_confidence: Medium' run_recheck applications/x
+  FAKE_REPLY=$'career_ops_score: 3.0\nfit_score: 6\nfit_gaps: []\nfit_minor_gaps: []\nfit_confidence: Medium' run_recheck applications/x
   assert_contains applications/x/notes.md "fit_confidence: medium"
 }
 
@@ -472,10 +560,10 @@ test_recheck_rejects_missing_confidence() {
   cmp -s before.md applications/x/notes.md || fail "notes.md changed"
 }
 
-test_recheck_tools_are_read_only() {
+test_recheck_tools_have_no_shell_or_web() {
   local tmp; tmp="$(fresh_copy)"; cd "$tmp"; make_app_folder
   run_recheck applications/x
-  assert_eq "Read,Glob,Grep" "$(grep -A1 -x -- '--tools' log/args | tail -1)" "recheck --tools"
+  assert_eq "Read,Write,Glob,Grep" "$(grep -A1 -x -- '--tools' log/args | tail -1)" "recheck --tools"
   assert_contains log/prompt "applications/x/job-description.md"
 }
 
@@ -760,6 +848,229 @@ test_fit_length_cover_letter_one_page_even_with_two_page_resumes() {
     make --no-print-directory cover-letter DIR=applications/a >out 2>&1 || fail "make failed: $(cat out)"
   assert_contains log/calls "length"
   assert_contains log/prompt "the limit is 1 page"
+}
+
+# ---- career-ops fact check ---------------------------------------------------
+
+CAREER_OPS="$ROOT/vendor/career-ops"
+has_pyyaml() { python3 -c 'import yaml' 2>/dev/null; }
+has_fact_check() { has_pyyaml && command -v node >/dev/null 2>&1 && [ -f "$CAREER_OPS/verify-cv-facts.mjs" ]; }
+
+test_career_ops_data_builds_cv_from_source() {
+  has_pyyaml || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  printf 'career_ops:\n  forbidden_phrases: ["world-class"]\n  allow_swaps: ["built -> rebuilt"]\n' > source/preferences.yaml
+  printf 'certifications:\n  - "Certified Snowflake Architect"\n' > source/certifications.yaml
+  python3 scripts/career-ops-data.py source data || fail "converter failed"
+  assert_contains data/cv.md "# CV -- Jordan Ellis"
+  assert_contains data/cv.md "### Brightwater Health Network -- Toronto, ON"
+  assert_contains data/cv.md "2022-03 (Mar 2022) - present"
+  assert_contains data/cv.md "- Rebuilt the patient-flow data model in dbt on Snowflake"
+  assert_contains data/cv.md "Certified Snowflake Architect"
+  assert_contains data/config/cv-facts.json '"world-class"'
+  assert_contains data/config/cv-facts.json '"built -> rebuilt"'
+  if grep -q "world-class" data/cv.md; then fail "preferences leaked into cv.md"; fi
+}
+
+test_career_ops_data_leaves_comments_out() {
+  has_pyyaml || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  printf '# never claim a team of 40 engineers\n' >> source/experience.yaml
+  python3 scripts/career-ops-data.py source data || fail "converter failed"
+  if grep -q "40 engineers" data/cv.md; then fail "a YAML comment became a fact"; fi
+}
+
+test_facts_skips_without_career_ops() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a; printf 'x\n' > applications/a/resume.tex
+  local rc=0
+  CAREER_OPS_DIR="$tmp/nowhere" bash scripts/facts.sh applications/a/resume.tex >out 2>err || rc=$?
+  assert_eq 0 "$rc" "exit code"
+  assert_contains err "fact check skipped: career-ops is not checked out"
+}
+
+test_facts_skips_without_node() {
+  [ -f "$CAREER_OPS/verify-cv-facts.mjs" ] || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a; printf 'x\n' > applications/a/resume.tex
+  local rc=0
+  CAREER_OPS_DIR="$CAREER_OPS" NODE=/nonexistent/node bash scripts/facts.sh applications/a/resume.tex >out 2>err || rc=$?
+  assert_eq 0 "$rc" "exit code"
+  assert_contains err "fact check skipped: node is not installed"
+}
+
+test_facts_without_source_is_silent() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p applications/a; printf 'x\n' > applications/a/resume.tex
+  local rc=0
+  bash scripts/facts.sh applications/a/resume.tex >out 2>err || rc=$?
+  assert_eq 0 "$rc" "exit code"
+  assert_eq "" "$(cat out err)" "output"
+}
+
+write_fact_tex() { # <file> <bullet>...
+  local file="$1"; shift
+  { printf '\\documentclass{article}\n\\begin{document}\n\\section{Experience}\n\\begin{itemize}\n'
+    local b; for b in "$@"; do printf '\\item %s\n' "$b"; done
+    printf '\\end{itemize}\n\\end{document}\n'; } > "$file"
+}
+
+test_facts_passes_a_backed_bullet() {
+  has_fact_check || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a
+  write_fact_tex applications/a/resume.tex \
+    'Rebuilt the patient-flow data model in dbt on Snowflake, cutting the nightly refresh from 5 hours to 40 minutes'
+  CAREER_OPS_DIR="$CAREER_OPS" bash scripts/facts.sh applications/a/resume.tex >out 2>err || fail "exit code"
+  assert_eq "" "$(cat err)" "warnings"
+}
+
+test_facts_warns_on_a_number_not_in_source() {
+  has_fact_check || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a
+  write_fact_tex applications/a/resume.tex \
+    'Rebuilt the patient-flow data model in dbt on Snowflake, cutting the nightly refresh by 97\%'
+  local rc=0
+  CAREER_OPS_DIR="$CAREER_OPS" bash scripts/facts.sh applications/a/resume.tex >out 2>err || rc=$?
+  assert_eq 0 "$rc" "exit code"
+  assert_contains err 'warning: applications/a/resume.tex: fact check: "97%" is not in source/'
+}
+
+test_facts_warns_on_a_stronger_verb() {
+  has_fact_check || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a
+  write_fact_tex applications/a/resume.tex \
+    'Architected the patient-flow data model in dbt on Snowflake, cutting the nightly refresh from 5 hours to 40 minutes'
+  CAREER_OPS_DIR="$CAREER_OPS" bash scripts/facts.sh applications/a/resume.tex >out 2>err || fail "exit code"
+  assert_contains err 'fact check: opens with "architected", which the source bullet does not say'
+}
+
+test_facts_warns_on_a_forbidden_phrase() {
+  has_fact_check || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  printf 'career_ops:\n  forbidden_phrases: ["world-class"]\n' > source/preferences.yaml
+  mkdir -p applications/a
+  write_fact_tex applications/a/resume.tex \
+    'Mentored three junior analysts through world-class code review and weekly pairing sessions'
+  CAREER_OPS_DIR="$CAREER_OPS" bash scripts/facts.sh applications/a/resume.tex >out 2>err || fail "exit code"
+  assert_contains err 'fact check: forbidden phrase "world-class"'
+}
+
+test_make_resume_runs_the_fact_check() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a
+  printf 'Fake job description.\n' > applications/a/job-description.md
+  CLAUDE="$FAKE" TECTONIC="$FAKE_TEX" FAKE_LOG="$PWD/log" FAKE_OUTPUT=applications/a/resume.tex \
+    make --no-print-directory resume DIR=applications/a >out 2>&1 || fail "make failed: $(cat out)"
+  assert_contains out "fact check skipped"
+}
+
+# ---- resume built by career-ops ----------------------------------------------
+
+has_real_builder() { command -v node >/dev/null 2>&1 && [ -d "$CAREER_OPS/node_modules" ]; }
+
+test_resume_is_written_as_a_payload_then_built() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p applications/a
+  CLAUDE="$FAKE" FAKE_LOG="$tmp/log" bash scripts/tailor.sh resume applications/a jd.md >out 2>err \
+    || fail "tailor failed: $(cat err)"
+  [ -s applications/a/resume.json ] || fail "no payload"
+  [ -s applications/a/resume.tex ] || fail "no .tex"
+  assert_eq "applications/a/resume.json applications/a/resume.tex" "$(tr '\n' ' ' < log/build | sed 's/ $//')" "builder arguments"
+  assert_contains log/prompt "$STUB_CAREER_OPS/modes/latex.md"
+  assert_contains log/prompt "You do not write"
+  assert_contains log/prompt "applications/a/resume.json"
+}
+
+test_resume_fails_without_a_payload() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p applications/a
+  printf 'stale\n' > applications/a/resume.json
+  local rc=0
+  CLAUDE="$FAKE" FAKE_LOG="$tmp/log" FAKE_FAIL=0 bash scripts/tailor.sh resume applications/a jd.md >out 2>err || rc=$?
+  [ "$rc" -ne 0 ] || fail "expected a non-zero exit when Claude writes nothing"
+  assert_contains err "claude did not produce applications/a/resume.json"
+}
+
+test_resume_fails_when_the_build_fails() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p applications/a
+  local rc=0
+  CLAUDE="$FAKE" FAKE_LOG="$tmp/log" FAKE_BUILD_FAIL=4 bash scripts/tailor.sh resume applications/a jd.md >out 2>err || rc=$?
+  [ "$rc" -ne 0 ] || fail "expected a non-zero exit"
+  [ ! -e applications/a/resume.tex ] || fail "a .tex was written"
+}
+
+test_resume_needs_the_career_ops_checkout() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p applications/a
+  local rc=0
+  CAREER_OPS_DIR="$tmp/nowhere" CLAUDE="$FAKE" FAKE_LOG="$tmp/log" \
+    bash scripts/tailor.sh resume applications/a jd.md >out 2>err || rc=$?
+  [ "$rc" -ne 0 ] || fail "expected a non-zero exit"
+  assert_contains err "git submodule update --init"
+  [ ! -e log/calls ] || fail "claude ran without career-ops"
+}
+
+test_cover_letter_is_still_written_as_latex() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p applications/a
+  CAREER_OPS_DIR="$tmp/nowhere" CLAUDE="$FAKE" FAKE_LOG="$tmp/log" \
+    bash scripts/tailor.sh cover-letter applications/a jd.md >out 2>err || fail "tailor failed: $(cat err)"
+  [ -s applications/a/cover-letter.tex ] || fail "no cover letter"
+  [ ! -e log/build ] || fail "the resume builder ran for a cover letter"
+  assert_contains log/prompt "templates/cover-letter.tex"
+}
+
+test_real_builder_uses_the_career_ops_template() {
+  has_real_builder || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a
+  CAREER_OPS_DIR="$CAREER_OPS" BUILD_CV= CLAUDE="$FAKE" FAKE_LOG="$tmp/log" \
+    bash scripts/tailor.sh resume applications/a jd.md >out 2>err || fail "tailor failed: $(cat err)"
+  assert_contains applications/a/resume.tex "Fake Co"
+  assert_contains applications/a/resume.tex "Did a fake thing"
+  assert_contains applications/a/resume.tex "\\documentclass"
+  assert_not_contains applications/a/resume.tex "pdfgentounicode"
+  assert_not_contains applications/a/resume.tex "glyphtounicode"
+  assert_contains applications/a/resume.tex "\\needspace{5\\baselineskip}\\rtkSubheading"
+}
+
+test_real_builder_rejects_a_bad_payload() {
+  has_real_builder || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a
+  printf '{"name":"x","experience":[{"role":"no company"}]}\n' > applications/a/resume.json
+  source scripts/lib.sh
+  local rc=0
+  BUILD_CV= build_resume applications/a/resume.json applications/a/resume.tex "$CAREER_OPS" >out 2>err || rc=$?
+  [ "$rc" -ne 0 ] || fail "expected a non-zero exit"
+  assert_contains err "career-ops could not build the resume"
+  [ ! -e applications/a/resume.tex ] || fail "a .tex was written"
+}
+
+test_career_ops_data_profile_only_writes_no_cv() {
+  has_pyyaml || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  printf 'page_format: a4\n' > source/preferences.yaml
+  python3 scripts/career-ops-data.py source data --profile-only || fail "converter failed"
+  [ ! -e data/cv.md ] || fail "cv.md was written"
+  assert_contains data/config/profile.yml "full_name: Jordan Ellis"
+  assert_contains data/config/profile.yml "page_format: a4"
 }
 
 # ---- runner -----------------------------------------------------------------

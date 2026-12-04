@@ -25,7 +25,7 @@ STEPS (use tool calls, in order):
      followed by a blank line, then the JD markdown body.
    - If JD came from a file, just write the JD body.
 
-5. Score candidate fit BEFORE writing notes.md:
+5. Evaluate the fit BEFORE writing notes.md:
 {{FIT_RULES}}
 
 6. Write <DIR>/notes.md with this exact frontmatter (only the placeholder
@@ -38,6 +38,7 @@ STEPS (use tool calls, in order):
      role: "<role title>"
      url: "{{URL_FIELD}}"
      contacts: []
+     career_ops_score: <1.0-5.0, one decimal>
      fit_score: <integer 1-10>
      fit_gaps: [<missing blocking requirements, or empty list>]
      fit_minor_gaps: [<missing non-blocking requirements, or empty list>]
@@ -53,5 +54,6 @@ STEPS (use tool calls, in order):
 
 CONSTRAINTS:
 - Do NOT modify source/ or templates/.
-- Do NOT generate any .tex files.
+- Do NOT generate any .tex files. The only files you write are
+  job-description.md, evaluation.md and notes.md in the new folder.
 - Your final text response must be EXACTLY the directory path.

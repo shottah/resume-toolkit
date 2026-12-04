@@ -32,9 +32,14 @@ fi
 
 DATE_MONTH=$(date +%Y-%m)
 
+CAREER_OPS="$(career_ops_dir)" || exit 1
+FIT_RULES=$(render_prompt "$(dirname "$0")/prompts/evaluate.md" \
+  "CAREER_OPS=${CAREER_OPS}" \
+  "REPORT=<DIR>/evaluation.md")
+
 PROMPT=$(render_prompt "$(dirname "$0")/prompts/scaffold.md" \
   "DATE_MONTH=${DATE_MONTH}" \
-  "FIT_RULES=$(cat "$(dirname "$0")/prompts/fit-rules.md")" \
+  "FIT_RULES=${FIT_RULES}" \
   "JD_FETCH=${JD_FETCH}" \
   "JD_INPUT=${JD_INPUT}" \
   "URL_FIELD=${URL_FIELD}")
@@ -56,6 +61,7 @@ DIR="${DIR%% }"
 [ -f "$DIR/job-description.md" ]    || { echo "error: missing $DIR/job-description.md" >&2; exit 1; }
 [ -f "$DIR/notes.md" ]              || { echo "error: missing $DIR/notes.md" >&2; exit 1; }
 
+sync_fit_score "$DIR/notes.md"
 fit_gate_warning "$DIR/notes.md"
 
 echo "==> scaffolded: $DIR" >&2

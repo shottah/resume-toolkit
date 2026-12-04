@@ -102,3 +102,88 @@ fit_gate_warning() {
     echo "==> Low-fit application — see CLAUDE.md 'Fit gate' before investing time." >&2
   fi
 }
+
+# build_resume <payload.json> <output.tex> <career-ops-dir>
+# Turn the JSON payload Claude wrote into a .tex file with career-ops's
+# template (build-cv-latex.mjs). $BUILD_CV, when set, is run instead with
+# <payload.json> <output.tex>. The fact check is not run here: the builder only
+# gets a profile, no cv.md, and scripts/facts.sh reports on the result later.
+build_resume() {
+  local payload="$1" output="$2" career_ops="$3" node="${NODE:-node}" data rc
+  if [ -n "${BUILD_CV:-}" ]; then
+    "$BUILD_CV" "$payload" "$output"
+    return
+  fi
+  command -v "$node" >/dev/null 2>&1 || {
+    echo "error: node is not installed (career-ops needs it to build the resume)" >&2; return 1; }
+  [ -d "$career_ops/node_modules" ] || {
+    echo "error: career-ops has no node_modules" >&2
+    echo "       run: npm install --omit=dev --ignore-scripts --prefix $career_ops" >&2
+    return 1; }
+  data="$(mktemp -d "${TMPDIR:-/tmp}/career-ops.XXXXXX")" || return 1
+  "${PYTHON:-python3}" "$(dirname "${BASH_SOURCE[0]}")/career-ops-data.py" source "$data" --profile-only 2>/dev/null || true
+  echo "==> building $output from $payload" >&2
+  CAREER_OPS_DATA_DIR="$data" "$node" "$career_ops/build-cv-latex.mjs" "$payload" "$output" >"$data/report" 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || { echo "error: career-ops could not build the resume:" >&2; tail -20 "$data/report" >&2; }
+  rm -rf "$data"
+  [ "$rc" -eq 0 ] || return "$rc"
+  # Two small changes to what the template produces, made here because
+  # vendor/career-ops is never edited:
+  #  - it carries two pdfLaTeX-only lines that stop tectonic (XeTeX);
+  #    career-ops's own generate-latex.mjs strips them the same way;
+  #  - a role or project heading could be left alone at the foot of a page,
+  #    so each heading now asks for room for itself and its first bullet.
+  awk '
+    /\\pdfgentounicode[[:space:]]*=/ || /\\input\{glyphtounicode\}/ { next }
+    /^\\begin\{document\}/ && !done {
+      print "% resume-toolkit: keep each heading with its first bullet."
+      print "\\usepackage{needspace}"
+      print "\\let\\rtkSubheading\\resumeSubheading"
+      print "\\renewcommand{\\resumeSubheading}{\\needspace{5\\baselineskip}\\rtkSubheading}"
+      print "\\let\\rtkProjectHeading\\resumeProjectHeading"
+      print "\\renewcommand{\\resumeProjectHeading}{\\needspace{4\\baselineskip}\\rtkProjectHeading}"
+      done = 1
+    }
+    { print }
+  ' "$output" > "$output.tmp" && mv "$output.tmp" "$output"
+}
+
+# career_ops_dir
+# Print where career-ops is checked out ($CAREER_OPS_DIR, or vendor/career-ops).
+# Fails with a hint when its evaluation mode is not there.
+career_ops_dir() {
+  local dir="${CAREER_OPS_DIR:-vendor/career-ops}"
+  if [ ! -f "$dir/modes/oferta.md" ] || [ ! -f "$dir/modes/_shared.md" ]; then
+    echo "error: career-ops is not checked out ($dir/modes/oferta.md is missing)" >&2
+    echo "       run: git submodule update --init" >&2
+    return 1
+  fi
+  printf '%s\n' "$dir"
+}
+
+# fit_from_career_ops <score>
+# Print the 1-10 fit_score for a career-ops global score (1.0-5.0): the score
+# doubled and rounded, so 3.5 is 7 and 4.2 is 8. Fails on anything else.
+fit_from_career_ops() {
+  printf '%s\n' "$1" | awk '
+    /^[1-5](\.[0-9])?$/ && $1 <= 5 { n = int($1 * 2 + 0.5); if (n < 1) n = 1; print n; ok = 1 }
+    END { exit ok ? 0 : 1 }'
+}
+
+# sync_fit_score <notes.md>
+# When the frontmatter has a career_ops_score, rewrite fit_score from it.
+# Notes without one (older applications, or written by hand) are left alone.
+sync_fit_score() {
+  local notes="$1" score fit tmp
+  score="$(sed -n 's/^career_ops_score: *\([0-9.]*\) *$/\1/p' "$notes" | head -1)"
+  [ -n "$score" ] || return 0
+  fit="$(fit_from_career_ops "$score")" || {
+    echo "==> WARNING: career_ops_score is not a score from 1.0 to 5.0 ('$score')" >&2; return 0; }
+  tmp="${notes}.tmp.$$"
+  F="$fit" awk '
+    NR == 1 && $0 == "---"  { fm = 1; print; next }
+    fm && $0 == "---"       { fm = 0; print; next }
+    fm && /^fit_score:/     { print "fit_score: " ENVIRON["F"]; next }
+                            { print }' "$notes" > "$tmp" && mv "$tmp" "$notes"
+}

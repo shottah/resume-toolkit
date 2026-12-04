@@ -3,6 +3,13 @@
 # Writes the result to <DIR>/resume.tex or <DIR>/cover-letter.tex.
 # Does NOT compile — the caller (Makefile) chains `make pdf`.
 #
+# The cover letter is written by Claude as LaTeX from templates/cover-letter.tex.
+# The resume uses career-ops's template: Claude writes the content as JSON to
+# <DIR>/resume.json, following vendor/career-ops/modes/latex.md, and
+# build-cv-latex.mjs turns that into <DIR>/resume.tex. Claude has no shell, so
+# this script runs the build. Set BUILD_CV to a program taking
+# <payload.json> <output.tex> to use another builder (the tests do).
+#
 # The job description source can be:
 #   - omitted: defaults to <DIR>/job-description.md
 #   - a file path: any readable .md file
@@ -27,9 +34,10 @@ JD_INPUT="${3:-}"
 case "$KIND" in
   resume)
     OUTPUT="$DIR/resume.tex"
-    TEMPLATE="templates/resume.tex"
+    PAYLOAD="$DIR/resume.json"
+    CAREER_OPS="${CAREER_OPS_DIR:-vendor/career-ops}"
+    TEMPLATE="$CAREER_OPS/modes/latex.md"
     KIND_NOUN="resume"
-    KIND_RULES_FILE="rules-resume.md"
     ;;
   cover-letter)
     OUTPUT="$DIR/cover-letter.tex"
@@ -44,6 +52,11 @@ case "$KIND" in
 esac
 
 [ -d "$DIR" ]      || { echo "error: directory not found: $DIR" >&2; exit 1; }
+if [ "$KIND" = resume ] && [ ! -f "$TEMPLATE" ]; then
+  echo "error: career-ops is not checked out ($TEMPLATE is missing)" >&2
+  echo "       run: git submodule update --init" >&2
+  exit 1
+fi
 [ -f "$TEMPLATE" ] || { echo "error: missing $TEMPLATE" >&2; exit 1; }
 
 ensure_source
@@ -81,8 +94,8 @@ fi
 
 if [ "$KIND" = resume ] && [ "$(resume_pages)" = 2 ]; then
   PAGE_RULE="  - The resume runs to two full pages: aim for 1.5 to 2 pages, and never
-    leave page 2 nearly empty. Page 1 must stand on its own: the summary and
-    the roles most relevant to this job. Older or less relevant roles,
+    leave page 2 nearly empty. Page 1 must stand on its own: it carries the
+    roles most relevant to this job. Older or less relevant roles,
     education and skills can go on page 2. Use the extra space for more of
     the candidate's real highlights, especially in current roles, never for
     padding, longer bullets or repeated claims."
@@ -90,19 +103,34 @@ else
   PAGE_RULE="  - Result MUST fit on ONE page."
 fi
 
-PROMPT=$(render_prompt "$(dirname "$0")/prompts/tailor.md" \
-  "PAGE_RULE=${PAGE_RULE}" \
-  "JD_CACHE=${JD_CACHE}" \
-  "JD_INSTRUCTION=${JD_INSTRUCTION}" \
-  "KIND_NOUN=${KIND_NOUN}" \
-  "KIND_RULES=$(cat "$(dirname "$0")/prompts/${KIND_RULES_FILE}")" \
-  "OUTPUT=${OUTPUT}" \
-  "TEMPLATE=${TEMPLATE}")
+if [ "$KIND" = resume ]; then
+  rm -f "$PAYLOAD"
+  PROMPT=$(render_prompt "$(dirname "$0")/prompts/tailor-resume.md" \
+    "PAGE_RULE=${PAGE_RULE}" \
+    "JD_CACHE=${JD_CACHE}" \
+    "JD_INSTRUCTION=${JD_INSTRUCTION}" \
+    "MODE=${TEMPLATE}" \
+    "OUTPUT=${PAYLOAD}")
+else
+  PROMPT=$(render_prompt "$(dirname "$0")/prompts/tailor.md" \
+    "PAGE_RULE=${PAGE_RULE}" \
+    "JD_CACHE=${JD_CACHE}" \
+    "JD_INSTRUCTION=${JD_INSTRUCTION}" \
+    "KIND_NOUN=${KIND_NOUN}" \
+    "KIND_RULES=$(cat "$(dirname "$0")/prompts/${KIND_RULES_FILE}")" \
+    "OUTPUT=${OUTPUT}" \
+    "TEMPLATE=${TEMPLATE}")
+fi
 
 echo "==> claude -p: tailoring ${KIND_NOUN} (JD source: ${JD_KIND}) -> ${OUTPUT}"
 "${CLAUDE:-claude}" -p "$PROMPT" \
   --tools Read,Write,Edit,WebFetch,Glob,Grep \
   --permission-mode bypassPermissions
+
+if [ "$KIND" = resume ]; then
+  [ -f "$PAYLOAD" ] || { echo "error: claude did not produce ${PAYLOAD}" >&2; exit 1; }
+  build_resume "$PAYLOAD" "$OUTPUT" "$CAREER_OPS" || exit 1
+fi
 
 [ -f "$OUTPUT" ] || { echo "error: claude did not produce ${OUTPUT}" >&2; exit 1; }
 echo "==> wrote ${OUTPUT}"
