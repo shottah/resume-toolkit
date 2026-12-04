@@ -75,7 +75,7 @@ if [ "$mode" = tailor ]; then
   asked="$(printf '%s\n' "$prompt" | sed -n '/^Write a tailored/{n;s/^ *//;p;}')"
   case "$asked" in
     *.json)
-      printf '%s\n' '{"name":"Fake Name","education":[{"institution":"Fake U","degree":"BSc"}],"experience":[{"company":"Fake Co","role":"Fake Role","bullets":["Did a fake thing"]}],"skills":[{"category":"Fake","items":"x"}]}' > "$asked" ;;
+      printf '%s\n' '{"name":"Fake Name","summary":"Fake summary.","education":[{"institution":"Fake U","degree":"BSc"}],"experience":[{"company":"Fake Co","role":"Fake Role","bullets":["Did a fake thing"]}],"skills":[{"category":"Fake","items":"x"}]}' > "$asked" ;;
     *)
       output="${FAKE_OUTPUT:-$asked}"
       printf '%s\n' '\documentclass{article}\begin{document}x\end{document}' > "$output" ;;

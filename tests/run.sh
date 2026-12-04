@@ -171,7 +171,8 @@ test_resume_prompt_asks_for_plain_json() {
   local tmp; tmp="$(fresh_copy)"; cd "$tmp"; capture_prompts
   assert_contains lt/prompt "no LaTeX commands and no escaping"
   assert_contains lt/prompt "List roles newest first"
-  assert_contains lt/prompt "no summary section and no place for a company blurb"
+  assert_contains lt/prompt "Add a \"summary\" key: a Professional Summary"
+  assert_contains lt/prompt "no place for a company blurb"
   assert_contains lt/prompt "Keep each bullet's opening verb as source/ has it"
   assert_contains lt/prompt "Skip every step that runs a command"
   assert_not_contains lt/prompt "Escape LaTeX special characters"
@@ -947,6 +948,7 @@ test_facts_drops_layout_noise_but_keeps_real_tools() {
 {"invented": [], "unsupportedFacts": [
   {"kind": "tool", "value": "leftmargin=0.15in"},
   {"kind": "tool", "value": "label"},
+  {"kind": "tool", "value": "June"},
   {"kind": "tool", "value": "macos technical skills -7pt"},
   {"kind": "tool", "value": "snowflake)"},
   {"kind": "tool", "value": "kubernetes)"},
@@ -956,6 +958,7 @@ JSON
   CAREER_OPS_DIR="$tmp/fakeco" NODE="$tmp/fake-node" bash scripts/facts.sh applications/a/resume.tex >out 2>err || fail "exit code"
   assert_not_contains err 'leftmargin'
   assert_not_contains err '"label"'
+  assert_not_contains err 'june'
   assert_not_contains err '-7pt'
   assert_not_contains err 'snowflake'
   assert_contains err 'tool "kubernetes)" is not in source/'
@@ -1086,6 +1089,36 @@ test_real_builder_uses_the_career_ops_template() {
   assert_not_contains applications/a/resume.tex "pdfgentounicode"
   assert_not_contains applications/a/resume.tex "glyphtounicode"
   assert_contains applications/a/resume.tex "\\needspace{5\\baselineskip}\\rtkSubheading"
+  assert_contains applications/a/resume.tex "Fake summary."
+  [ "$(grep -n 'section{Professional Summary}' applications/a/resume.tex | cut -d: -f1)" -lt \
+    "$(grep -n 'section{Education}' applications/a/resume.tex | cut -d: -f1)" ] || fail "summary is not first"
+  assert_not_contains err "summary"
+}
+
+test_resume_summary_can_be_turned_off() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  printf 'resume_summary: false\n' > source/preferences.yaml
+  capture_prompts
+  assert_contains lt/prompt "Leave the summary out"
+  assert_not_contains lt/prompt "Add a \"summary\" key"
+}
+
+test_summary_is_placed_above_the_first_section() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  mkdir -p t
+  printf '{"name":"x","summary":"Builds R&D tools,  100%% in C#."}\n' > t/in.json
+  python3 scripts/summary.py t/in.json t/out.json t/summary.tex || fail "summary.py failed"
+  assert_not_contains t/out.json "summary"
+  assert_contains t/summary.tex 'Builds R\&D tools, 100\% in C\#.'
+  printf '\\begin{document}\nheader\n\\section{Education}\nx\n\\section{Skills}\n' > t/r.tex
+  source scripts/lib.sh
+  add_summary t/summary.tex t/r.tex || fail "add_summary failed"
+  assert_eq "3" "$(grep -n 'Professional Summary (resume-toolkit)' t/r.tex | cut -d: -f1)" "summary line"
+  assert_eq "1" "$(grep -c 'section{Professional Summary}' t/r.tex)" "one summary"
+  printf '{"name":"x"}\n' > t/in.json
+  python3 scripts/summary.py t/in.json t/out.json t/summary.tex || fail "summary.py failed"
+  [ ! -s t/summary.tex ] || fail "summary written without one in the payload"
 }
 
 test_real_builder_rejects_a_bad_payload() {

@@ -131,11 +131,33 @@ escape_bare_hash() {
 # template (build-cv-latex.mjs). $BUILD_CV, when set, is run instead with
 # <payload.json> <output.tex>. The fact check is not run here: the builder only
 # gets a profile, no cv.md, and scripts/facts.sh reports on the result later.
+# Put the summary section in <fragment> above the first \section of <tex>.
+# Does nothing when the fragment is empty.
+add_summary() {
+  local fragment="$1" tex="$2"
+  [ -s "$fragment" ] || return 0
+  awk -v frag="$fragment" '
+    /^\\section\{/ && !done { while ((getline line < frag) > 0) print line; done = 1 }
+    { print }
+  ' "$tex" > "$tex.tmp" && mv "$tex.tmp" "$tex"
+}
+
+# True unless source/preferences.yaml (or .yml) says "resume_summary: false".
+resume_summary() {
+  ! grep -qsE '^resume_summary:[[:space:]]*(false|no)[[:space:]]*(#.*)?$' source/preferences.yaml source/preferences.yml
+}
+
 build_resume() {
   local payload="$1" output="$2" career_ops="$3" node="${NODE:-node}" data rc
+  local here; here="$(dirname "${BASH_SOURCE[0]}")"
   if [ -n "${BUILD_CV:-}" ]; then
-    "$BUILD_CV" "$payload" "$output"
-    return
+    "$BUILD_CV" "$payload" "$output" || return
+    data="$(mktemp -d "${TMPDIR:-/tmp}/career-ops.XXXXXX")" || return 1
+    "${PYTHON:-python3}" "$here/summary.py" "$payload" "$data/payload.json" "$data/summary.tex" \
+      && add_summary "$data/summary.tex" "$output"
+    rc=$?
+    rm -rf "$data"
+    return "$rc"
   fi
   command -v "$node" >/dev/null 2>&1 || {
     echo "error: node is not installed (career-ops needs it to build the resume)" >&2; return 1; }
@@ -146,9 +168,14 @@ build_resume() {
   data="$(mktemp -d "${TMPDIR:-/tmp}/career-ops.XXXXXX")" || return 1
   "${PYTHON:-python3}" "$(dirname "${BASH_SOURCE[0]}")/career-ops-data.py" source "$data" --profile-only 2>/dev/null || true
   echo "==> building $output from $payload" >&2
-  CAREER_OPS_DATA_DIR="$data" "$node" "$career_ops/build-cv-latex.mjs" "$payload" "$output" >"$data/report" 2>&1
+  # The template has no summary block, so the summary is taken out of the
+  # payload before the build and put back above the first section after it.
+  "${PYTHON:-python3}" "$here/summary.py" "$payload" "$data/payload.json" "$data/summary.tex" || {
+    echo "error: $payload is not valid JSON" >&2; rm -rf "$data"; return 1; }
+  CAREER_OPS_DATA_DIR="$data" "$node" "$career_ops/build-cv-latex.mjs" "$data/payload.json" "$output" >"$data/report" 2>&1
   rc=$?
   [ "$rc" -eq 0 ] || { echo "error: career-ops could not build the resume:" >&2; tail -20 "$data/report" >&2; }
+  [ "$rc" -eq 0 ] && { add_summary "$data/summary.tex" "$output"; rc=$?; }
   rm -rf "$data"
   [ "$rc" -eq 0 ] || return "$rc"
   # Two small changes to what the template produces, made here because

@@ -118,6 +118,11 @@ make test                                              # run the script tests
 - The cover letter fits on **one page**. The resume fits on one page too,
   unless `source/preferences.yaml` has `resume_pages: 2`; then it uses two
   full pages, with page 1 standing on its own.
+- The resume opens with a **Professional Summary** of two or three sentences
+  written for the job, unless `source/preferences.yaml` has
+  `resume_summary: false`. career-ops's LaTeX template has no summary block,
+  so `scripts/summary.py` lifts it out of the payload and `build_resume`
+  places it above the first section.
 - ATS-friendly: single column, no graphics, no color, standard fonts.
 
 ## Conventions

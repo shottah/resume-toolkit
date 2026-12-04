@@ -29,9 +29,10 @@ RULES:
   - The file MUST be one valid JSON object in the schema from step 3. Plain
     text only: no LaTeX commands and no escaping (the script escapes for you).
     Wrap a span in **…** only where the schema allows emphasis.
-  - The template has no summary section and no place for a company blurb.
-    Leave both out, even if source/preferences.* asks for them. Put the
-    company name alone in "company".
+{{SUMMARY_RULE}}
+  - The template has no place for a company blurb. Leave it out, even if
+    source/preferences.* asks for one. Put the company name alone in
+    "company".
   - List roles newest first, by start date.
 {{PAGE_RULE}}
   - Facts come only from source/. Do not invent facts.

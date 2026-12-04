@@ -103,9 +103,23 @@ else
   PAGE_RULE="  - Result MUST fit on ONE page."
 fi
 
+if resume_summary; then
+  SUMMARY_RULE="  - Add a \"summary\" key: a Professional Summary of two or three sentences,
+    60 words at most, written for this job. Start from the summary in
+    source/profile.yaml and say what the candidate is, the experience this
+    job asks for most (in the job's own words where they are true, even when
+    that experience sits in an older role), and the scale it was done at.
+    Every claim in it must be backed by source/. No first person, no stock
+    phrases. The script places it at the top of the resume; ignore the note
+    in step 3 that the template drops \"summary\"."
+else
+  SUMMARY_RULE="  - Leave the summary out: no \"summary\" key."
+fi
+
 if [ "$KIND" = resume ]; then
   rm -f "$PAYLOAD"
   PROMPT=$(render_prompt "$(dirname "$0")/prompts/tailor-resume.md" \
+    "SUMMARY_RULE=${SUMMARY_RULE}" \
     "PAGE_RULE=${PAGE_RULE}" \
     "JD_CACHE=${JD_CACHE}" \
     "JD_INSTRUCTION=${JD_INSTRUCTION}" \

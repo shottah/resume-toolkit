@@ -74,13 +74,16 @@ try:
 except OSError:
     source_text = ""
 LAYOUT = re.compile(r"=|(^|\s)-?\d+(\.\d+)?(pt|in|em|ex|cm|mm)\b|^(label|leftmargin|itemsep|topsep)$")
+# A month name in a role's date line is a date, not a tool.
+MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august",
+          "september", "october", "november", "december"}
 
 
 def is_noise(fact):
     if fact.get("kind") != "tool":
         return False
     value = " ".join(str(fact.get("value", "")).lower().split())
-    if LAYOUT.search(value):
+    if LAYOUT.search(value) or value in MONTHS:
         return True
     if value.count("(") != value.count(")"):
         bare = value.replace("(", "").replace(")", "").strip()

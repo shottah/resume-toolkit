@@ -112,6 +112,15 @@ resume_pages: 2
 Claude then uses two full pages, keeping page 1 strong enough to stand on its
 own. Cover letters always stay on one page.
 
+Every resume opens with a Professional Summary of two or three sentences,
+written for the job from your `profile.yaml` summary and your real experience.
+It is where experience from an older role can reach the top of page 1 while
+the roles themselves stay newest first. To leave it out:
+
+```yaml
+resume_summary: false
+```
+
 Any other file you add to `source/`, such as `certifications.yaml`, is read
 as more facts. The one exception is `preferences.yaml`: put your own rules
 there, such as titles you never use, claims to avoid, or what to emphasize.
