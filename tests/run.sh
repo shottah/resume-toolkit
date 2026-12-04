@@ -930,6 +930,32 @@ test_facts_passes_a_backed_bullet() {
   assert_eq "" "$(cat err)" "warnings"
 }
 
+test_facts_drops_layout_noise_but_keeps_real_tools() {
+  has_pyyaml || return 0
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  cp -R example/source source
+  mkdir -p applications/a fakeco
+  write_fact_tex applications/a/resume.tex 'Anything'
+  : > fakeco/verify-cv-facts.mjs
+  cat > report.json <<'JSON'
+{"invented": [], "unsupportedFacts": [
+  {"kind": "tool", "value": "leftmargin=0.15in"},
+  {"kind": "tool", "value": "label"},
+  {"kind": "tool", "value": "macos technical skills -7pt"},
+  {"kind": "tool", "value": "snowflake)"},
+  {"kind": "tool", "value": "kubernetes)"},
+  {"kind": "tool", "value": "kafka"}]}
+JSON
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$tmp/report.json" > fake-node; chmod +x fake-node
+  CAREER_OPS_DIR="$tmp/fakeco" NODE="$tmp/fake-node" bash scripts/facts.sh applications/a/resume.tex >out 2>err || fail "exit code"
+  assert_not_contains err 'leftmargin'
+  assert_not_contains err '"label"'
+  assert_not_contains err '-7pt'
+  assert_not_contains err 'snowflake'
+  assert_contains err 'tool "kubernetes)" is not in source/'
+  assert_contains err 'tool "kafka" is not in source/'
+}
+
 test_facts_warns_on_a_number_not_in_source() {
   has_fact_check || return 0
   local tmp; tmp="$(fresh_copy)"; cd "$tmp"
@@ -1021,6 +1047,14 @@ test_resume_needs_the_career_ops_checkout() {
   [ "$rc" -ne 0 ] || fail "expected a non-zero exit"
   assert_contains err "git submodule update --init"
   [ ! -e log/calls ] || fail "claude ran without career-ops"
+}
+
+test_cover_letter_bare_hash_is_escaped() {
+  local tmp; tmp="$(fresh_copy)"; cd "$tmp"
+  printf '%s\n' '\newcommand{\x}[1]{#1}' '\begin{document}' 'I wrote C# and F\# code, issue #4.' '\end{document}' > l.tex
+  ( source scripts/lib.sh; escape_bare_hash l.tex )
+  assert_contains l.tex '\newcommand{\x}[1]{#1}'
+  assert_contains l.tex 'I wrote C\# and F\# code, issue \#4.'
 }
 
 test_cover_letter_is_still_written_as_latex() {

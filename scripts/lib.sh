@@ -103,6 +103,29 @@ fit_gate_warning() {
   fi
 }
 
+# escape_bare_hash <file.tex>
+# Claude sometimes writes "C#" in a letter without the backslash, and a bare #
+# in body text stops the LaTeX compile. Escape every # after \begin{document}
+# that is not already escaped. The preamble is left alone (macros use #1).
+escape_bare_hash() {
+  local file="$1" tmp
+  tmp="$(mktemp)"
+  awk '
+    body { out = ""; line = $0
+           while ((i = index(line, "#")) > 0) {
+             pre = substr(line, 1, i - 1)
+             n = 0; j = length(pre)
+             while (j > 0 && substr(pre, j, 1) == "\\") { n++; j-- }
+             out = out pre (n % 2 ? "#" : "\\#")
+             line = substr(line, i + 1)
+           }
+           print out line; next }
+    /\\begin\{document\}/ { body = 1 }
+    { print }
+  ' "$file" > "$tmp" && cat "$tmp" > "$file"
+  rm -f "$tmp"
+}
+
 # build_resume <payload.json> <output.tex> <career-ops-dir>
 # Turn the JSON payload Claude wrote into a .tex file with career-ops's
 # template (build-cv-latex.mjs). $BUILD_CV, when set, is run instead with

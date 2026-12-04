@@ -45,8 +45,8 @@ CAREER_OPS_DATA_DIR="$tmp/data" "$NODE" "$CAREER_OPS/verify-cv-facts.mjs" "$TEX"
   --source "$tmp/data/cv.md" --config "$tmp/data/config/cv-facts.json" --json \
   >"$tmp/report.json" 2>"$tmp/err"
 
-TEX="$TEX" "$PYTHON" - "$tmp/report.json" <<'PY' || skip "career-ops returned no report: $(head -1 "$tmp/err")"
-import json, os, sys
+TEX="$TEX" SOURCE_CV="$tmp/data/cv.md" "$PYTHON" - "$tmp/report.json" <<'PY' || skip "career-ops returned no report: $(head -1 "$tmp/err")"
+import json, os, re, sys
 
 try:
     report = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -65,11 +65,36 @@ def warn(message):
     print(f"warning: {tex}: fact check: {message}", file=sys.stderr)
 
 
+# career-ops reads its own LaTeX template loosely and reports layout settings
+# ("leftmargin=0.15in", "label", "-7pt") and half-bracketed words ("cloudwatch)")
+# as tools that are not in source/. Neither is a claim, so both are dropped. A
+# tool is only dropped as half-bracketed when the word itself is in source/.
+try:
+    source_text = open(os.environ.get("SOURCE_CV", ""), encoding="utf-8").read().lower()
+except OSError:
+    source_text = ""
+LAYOUT = re.compile(r"=|(^|\s)-?\d+(\.\d+)?(pt|in|em|ex|cm|mm)\b|^(label|leftmargin|itemsep|topsep)$")
+
+
+def is_noise(fact):
+    if fact.get("kind") != "tool":
+        return False
+    value = " ".join(str(fact.get("value", "")).lower().split())
+    if LAYOUT.search(value):
+        return True
+    if value.count("(") != value.count(")"):
+        bare = value.replace("(", "").replace(")", "").strip()
+        return bool(bare) and bare in source_text
+    return False
+
+
 for claim in report.get("invented") or []:
     warn(f'"{short(claim)}" is not in source/')
 for fact in (report.get("unsupportedFacts") or []) + (report.get("advisoryFacts") or []):
     if not isinstance(fact, dict):
         warn(f'"{short(fact)}" is not in source/')
+    elif is_noise(fact):
+        continue
     elif fact.get("kind") == "drift":
         added = ", ".join(f'"{word}"' for word in fact.get("added") or []) or "a new verb"
         warn(f'opens with {added}, which the source bullet does not say: "{short(fact.get("sourceLine", ""))}"')

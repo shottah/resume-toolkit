@@ -133,4 +133,5 @@ if [ "$KIND" = resume ]; then
 fi
 
 [ -f "$OUTPUT" ] || { echo "error: claude did not produce ${OUTPUT}" >&2; exit 1; }
+[ "$KIND" = cover-letter ] && escape_bare_hash "$OUTPUT"
 echo "==> wrote ${OUTPUT}"
