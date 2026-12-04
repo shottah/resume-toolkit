@@ -11,6 +11,8 @@ STEPS (use tool calls, in order):
    - COMPANY: the hiring company (e.g. "Acme Corp", "Globex", "Initech").
    - ROLE:    a short kebab-case role title (e.g. "backend-engineer",
               "product-designer", "senior-data-analyst").
+              When the JD opens with a "# " heading, that heading is the
+              listing's title: take the role title from it.
 
 3. Compute the directory path:
      applications/{{DATE_MONTH}}-<company-kebab>-<role-kebab>

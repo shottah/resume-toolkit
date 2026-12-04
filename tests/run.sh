@@ -930,6 +930,12 @@ test_facts_passes_a_backed_bullet() {
   assert_eq "" "$(cat err)" "warnings"
 }
 
+test_prompts_read_the_listing_title_from_the_heading() {
+  assert_contains "$ROOT/scripts/prompts/evaluate.md" "that heading is"
+  assert_contains "$ROOT/scripts/prompts/evaluate.md" "as the level the"
+  assert_contains "$ROOT/scripts/prompts/scaffold.md" "take the role title from it"
+}
+
 test_facts_drops_layout_noise_but_keeps_real_tools() {
   has_pyyaml || return 0
   local tmp; tmp="$(fresh_copy)"; cd "$tmp"
